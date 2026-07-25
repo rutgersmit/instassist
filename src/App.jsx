@@ -4,11 +4,16 @@ import SegmentPreview from './components/SegmentPreview';
 import Controls from './components/Controls';
 import PeekMode from './components/PeekMode';
 import RatioCrop from './components/RatioCrop';
+import Changelog from './components/Changelog';
 import { calculateOptimalSegments, splitImage } from './utils/splitImage';
 import { downloadSegments } from './utils/download';
+import { hasUnreadChangelog, markChangelogSeen } from './data/changelog';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState(() => localStorage.getItem('active-tab') ?? 'ratio');
+  // Kept out of `activeTab` so the changelog never becomes the remembered tool tab
+  const [showChangelog, setShowChangelog] = useState(false);
+  const [unreadChangelog, setUnreadChangelog] = useState(hasUnreadChangelog);
   const [image, setImage] = useState(null);
   const [imageUrl, setImageUrl] = useState(null);
   const [fileName, setFileName] = useState('');
@@ -35,6 +40,12 @@ export default function App() {
       setDownloading(false);
     }
   }, [image, segmentCount, verticalAlign, fileName]);
+
+  const openChangelog = useCallback(() => {
+    markChangelogSeen();
+    setUnreadChangelog(false);
+    setShowChangelog(true);
+  }, []);
 
   const handleReset = useCallback(() => {
     setImage(null);
@@ -63,9 +74,9 @@ export default function App() {
             ].map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => { setActiveTab(tab.id); localStorage.setItem('active-tab', tab.id); }}
+                onClick={() => { setActiveTab(tab.id); setShowChangelog(false); localStorage.setItem('active-tab', tab.id); }}
                 className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
-                  activeTab === tab.id
+                  activeTab === tab.id && !showChangelog
                     ? 'bg-gradient-to-r from-indigo-500 to-pink-500 text-white shadow'
                     : 'text-white/50 hover:text-white/80'
                 }`}
@@ -74,10 +85,27 @@ export default function App() {
               </button>
             ))}
           </div>
+
+          <div className="mt-4">
+            <button
+              onClick={openChangelog}
+              className="inline-flex items-center gap-2 text-xs text-white/40 hover:text-white/75 transition-colors cursor-pointer"
+            >
+              {unreadChangelog && (
+                <span className="relative flex w-2 h-2">
+                  <span className="absolute inset-0 rounded-full bg-pink-400 animate-ping opacity-60" />
+                  <span className="relative w-2 h-2 rounded-full bg-gradient-to-br from-indigo-400 to-pink-400" />
+                </span>
+              )}
+              {unreadChangelog ? 'See what’s new' : 'What’s new'}
+            </button>
+          </div>
         </header>
 
         <main>
-          {activeTab === 'splitter' ? (
+          {showChangelog ? (
+            <Changelog onBack={() => setShowChangelog(false)} />
+          ) : activeTab === 'splitter' ? (
             <>
               {!image ? (
                 <div className="animate-fade-in-up">
