@@ -1,33 +1,44 @@
 /**
- * Crops an image to the given aspect ratio using a focal point position.
+ * Largest rectangle of the target ratio that fits inside the image, scaled down
+ * by `zoom`. Zoom 1 keeps as many pixels as the ratio allows; higher values
+ * crop tighter, which is how the user zooms in.
+ * @param {number} imgWidth
+ * @param {number} imgHeight
+ * @param {number} ratio - target width/height ratio (e.g. 1, 1.91, 0.8)
+ * @param {number} zoom - >= 1
+ * @returns {{ width: number, height: number }} source rectangle size in pixels
+ */
+export function cropRectSize(imgWidth, imgHeight, ratio, zoom = 1) {
+  const imgRatio = imgWidth / imgHeight;
+  const scale = Math.max(1, zoom);
+
+  let width, height;
+  if (imgRatio > ratio) {
+    height = imgHeight;
+    width = imgHeight * ratio;
+  } else {
+    width = imgWidth;
+    height = imgWidth / ratio;
+  }
+
+  return {
+    width: Math.max(1, Math.min(imgWidth, Math.round(width / scale))),
+    height: Math.max(1, Math.min(imgHeight, Math.round(height / scale))),
+  };
+}
+
+/**
+ * Crops an image to the given aspect ratio using a focal point and zoom level.
  * @param {HTMLImageElement} img
  * @param {number} ratio - target width/height ratio (e.g. 1, 1.91, 0.8)
  * @param {{ x: number, y: number }} pos - focal point, both values in [0, 1]
+ * @param {number} [zoom] - 1 fits the ratio, higher zooms in
  * @returns {HTMLCanvasElement}
  */
-export function cropImage(img, ratio, pos) {
-  const imgRatio = img.width / img.height;
-  let sx, sy, sw, sh;
-
-  if (imgRatio > ratio + 0.001) {
-    // Image is wider than target → crop left/right, user controls x
-    sh = img.height;
-    sw = Math.round(img.height * ratio);
-    sy = 0;
-    sx = Math.round((img.width - sw) * pos.x);
-  } else if (imgRatio < ratio - 0.001) {
-    // Image is taller than target → crop top/bottom, user controls y
-    sw = img.width;
-    sh = Math.round(img.width / ratio);
-    sx = 0;
-    sy = Math.round((img.height - sh) * pos.y);
-  } else {
-    // Already matches ratio — no crop
-    sw = img.width;
-    sh = img.height;
-    sx = 0;
-    sy = 0;
-  }
+export function cropImage(img, ratio, pos, zoom = 1) {
+  const { width: sw, height: sh } = cropRectSize(img.width, img.height, ratio, zoom);
+  const sx = Math.round((img.width - sw) * pos.x);
+  const sy = Math.round((img.height - sh) * pos.y);
 
   const canvas = document.createElement('canvas');
   canvas.width = sw;

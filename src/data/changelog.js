@@ -1,11 +1,23 @@
 // User-facing release notes, newest first.
 // Add a new entry at the top when shipping something users can notice.
-// `id` must be unique and never change — it drives the "unread" indicator.
+// `id` drives the "unread" indicator: readers who already opened the page see
+// the dot return only when the topmost id changes. So when adding a change to
+// an entry that already shipped, bump that entry's id as well.
 export const CHANGELOG = [
   {
-    id: '2026-07-25',
+    id: '2026-07-25-zoom',
     date: 'July 25, 2026',
     changes: [
+      {
+        type: 'new',
+        title: 'Zoom in while cropping',
+        body: 'Ratio Crop now has a zoom slider per photo, so you can crop in tighter than the ratio alone allows. Drag the photo to choose which part stays in frame.',
+      },
+      {
+        type: 'new',
+        title: 'Export size warnings',
+        body: 'Every crop shows the pixel size it will export at, and warns you when zooming has taken a photo under the 1080px Instagram renders at.',
+      },
       {
         type: 'improved',
         title: 'Single photo downloads as a plain JPEG',
