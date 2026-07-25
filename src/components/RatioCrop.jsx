@@ -409,8 +409,10 @@ export default function RatioCrop() {
               className="w-full py-3 rounded-xl font-semibold text-sm bg-gradient-to-r from-indigo-500 to-pink-500 hover:from-indigo-400 hover:to-pink-400 transition-all disabled:opacity-50 cursor-pointer"
             >
               {downloading
-                ? 'Creating ZIP...'
-                : `Download ${images.length} cropped photo${images.length !== 1 ? 's' : ''} as ZIP`}
+                ? images.length === 1 ? 'Preparing JPEG...' : 'Creating ZIP...'
+                : images.length === 1
+                  ? 'Download cropped photo as JPEG'
+                  : `Download ${images.length} cropped photos as ZIP`}
             </button>
           </div>
 
