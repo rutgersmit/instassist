@@ -368,6 +368,7 @@ export default function RatioCrop() {
                     max={MAX_ZOOM}
                     step={0.05}
                     value={editingZoom}
+                    aria-label="Zoom"
                     onChange={(e) => setDraftZoom(Number(e.target.value))}
                     onPointerUp={(e) => commitZoom(Number(e.target.value))}
                     onKeyUp={(e) => commitZoom(Number(e.target.value))}
