@@ -1,6 +1,10 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
-import { cropImage } from '../utils/cropImage';
+import { cropImage, cropRectSize } from '../utils/cropImage';
 import { downloadSegments } from '../utils/download';
+
+const MAX_ZOOM = 4;
+// Instagram renders feed images at 1080px wide; below that it upscales for us
+const MIN_RECOMMENDED_WIDTH = 1080;
 
 const RATIOS = [
   { id: 'square', label: 'Square', description: '1:1', value: 1, w: 24, h: 24 },
@@ -11,6 +15,7 @@ const RATIOS = [
 export default function RatioCrop() {
   const [images, setImages] = useState([]);
   const [positions, setPositions] = useState([]);
+  const [zooms, setZooms] = useState([]);
   const [selectedRatio, setSelectedRatio] = useState(() => localStorage.getItem('ratio-crop-ratio') ?? 'vertical');
   const [editingIndex, setEditingIndex] = useState(null);
   const [downloading, setDownloading] = useState(false);
@@ -18,6 +23,8 @@ export default function RatioCrop() {
   const posContainerRef = useRef(null);
   const posDragging = useRef(false);
   const [draftPos, setDraftPos] = useState(null);
+  // Zoom is committed on release — recropping every image mid-drag is wasteful
+  const [draftZoom, setDraftZoom] = useState(null);
 
   const ratio = RATIOS.find((r) => r.id === selectedRatio).value;
 
@@ -38,6 +45,7 @@ export default function RatioCrop() {
     Promise.all(promises).then((loaded) => {
       setImages((prev) => [...prev, ...loaded]);
       setPositions((prev) => [...prev, ...loaded.map(() => ({ x: 0.5, y: 0.5 }))]);
+      setZooms((prev) => [...prev, ...loaded.map(() => 1)]);
     });
   }, []);
 
@@ -64,6 +72,7 @@ export default function RatioCrop() {
       return prev.filter((_, i) => i !== index);
     });
     setPositions((prev) => prev.filter((_, i) => i !== index));
+    setZooms((prev) => prev.filter((_, i) => i !== index));
     setEditingIndex((prev) => {
       if (prev === null) return null;
       if (prev === index) return null;
@@ -75,18 +84,26 @@ export default function RatioCrop() {
   const handleReset = useCallback(() => {
     setImages((prev) => { prev.forEach((item) => { if (item?.url) URL.revokeObjectURL(item.url); }); return []; });
     setPositions([]);
+    setZooms([]);
     setEditingIndex(null);
     setDraftPos(null);
+    setDraftZoom(null);
   }, []);
 
-  // Cropped canvas previews — recomputed when any image, ratio, or position changes
+  // Cropped canvas previews — recomputed when any image, ratio, position or zoom changes
   const previews = useMemo(
-    () => images.map((item, i) => cropImage(item.img, ratio, positions[i] || { x: 0.5, y: 0.5 })),
-    [images, ratio, positions]
+    () => images.map((item, i) => cropImage(item.img, ratio, positions[i] || { x: 0.5, y: 0.5 }, zooms[i] ?? 1)),
+    [images, ratio, positions, zooms]
   );
 
   const previewUrls = useMemo(
     () => previews.map((canvas) => canvas.toDataURL('image/jpeg', 0.7)),
+    [previews]
+  );
+
+  // Photo numbers that would export below Instagram's rendering width
+  const lowResNumbers = useMemo(
+    () => previews.map((canvas, i) => (canvas.width < MIN_RECOMMENDED_WIDTH ? i + 1 : null)).filter(Boolean),
     [previews]
   );
 
@@ -139,33 +156,45 @@ export default function RatioCrop() {
     }
   }, [draftPos, editingIndex]);
 
+  // Zoom of the photo being edited — the draft value while its slider is held
+  const editingZoom = editingIndex === null ? 1 : draftZoom ?? zooms[editingIndex] ?? 1;
+
+  const commitZoom = useCallback((value) => {
+    if (editingIndex === null) return;
+    setZooms((prev) => {
+      const next = [...prev];
+      next[editingIndex] = value;
+      return next;
+    });
+    setDraftZoom(null);
+  }, [editingIndex]);
+
   // Compute crop overlay percentages for the inline crop editor
   const cropOverlay = useMemo(() => {
     if (editingIndex === null || !images[editingIndex]) return null;
     const img = images[editingIndex].img;
-    const imgRatio = img.width / img.height;
     const pos = draftPos || positions[editingIndex] || { x: 0.5, y: 0.5 };
 
-    if (Math.abs(imgRatio - ratio) < 0.001) return { exact: true };
+    const { width, height } = cropRectSize(img.width, img.height, ratio, editingZoom);
+    const cropWidthPct = (width / img.width) * 100;
+    const cropHeightPct = (height / img.height) * 100;
 
-    let cropWidthPct, cropHeightPct, cropLeftPct, cropTopPct, mode;
+    // An axis is only draggable when the crop leaves room to slide along it
+    const canDragX = cropWidthPct < 99.9;
+    const canDragY = cropHeightPct < 99.9;
+    if (!canDragX && !canDragY) return { exact: true, outputWidth: width, outputHeight: height };
 
-    if (imgRatio > ratio) {
-      mode = 'horizontal';
-      cropHeightPct = 100;
-      cropWidthPct = (ratio / imgRatio) * 100;
-      cropTopPct = 0;
-      cropLeftPct = (100 - cropWidthPct) * pos.x;
-    } else {
-      mode = 'vertical';
-      cropWidthPct = 100;
-      cropHeightPct = (imgRatio / ratio) * 100;
-      cropLeftPct = 0;
-      cropTopPct = (100 - cropHeightPct) * pos.y;
-    }
-
-    return { mode, cropWidthPct, cropHeightPct, cropLeftPct, cropTopPct };
-  }, [editingIndex, images, positions, draftPos, ratio]);
+    return {
+      canDragX,
+      canDragY,
+      cropWidthPct,
+      cropHeightPct,
+      cropLeftPct: (100 - cropWidthPct) * pos.x,
+      cropTopPct: (100 - cropHeightPct) * pos.y,
+      outputWidth: width,
+      outputHeight: height,
+    };
+  }, [editingIndex, images, positions, draftPos, ratio, editingZoom]);
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -213,7 +242,7 @@ export default function RatioCrop() {
               </li>
               <li className="flex gap-3">
                 <span className="shrink-0 w-6 h-6 rounded-full bg-gradient-to-br from-pink-500 to-rose-500 flex items-center justify-center text-xs font-bold text-white">3</span>
-                Click a photo to adjust its crop
+                Click a photo to zoom and position its crop
               </li>
               <li className="flex gap-3">
                 <span className="shrink-0 w-6 h-6 rounded-full bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center text-xs font-bold text-white">4</span>
@@ -293,7 +322,7 @@ export default function RatioCrop() {
                 <div
                   key={item.id}
                   className="relative shrink-0 group cursor-pointer"
-                  onClick={() => setEditingIndex(editingIndex === i ? null : i)}
+                  onClick={() => { setDraftPos(null); setDraftZoom(null); setEditingIndex(editingIndex === i ? null : i); }}
                 >
                   <img
                     src={item.url}
@@ -321,23 +350,78 @@ export default function RatioCrop() {
 
             {/* Inline crop positioner */}
             {editingIndex !== null && images[editingIndex] && cropOverlay && (() => {
+              const lowRes = cropOverlay.outputWidth < MIN_RECOMMENDED_WIDTH;
+
+              const sizeLabel = (
+                <span className={`text-xs tabular-nums ${lowRes ? 'text-amber-300/90' : 'text-white/40'}`}>
+                  {cropOverlay.outputWidth}&times;{cropOverlay.outputHeight}px
+                  {lowRes && ` — under ${MIN_RECOMMENDED_WIDTH}px, Instagram will upscale this`}
+                </span>
+              );
+
+              const zoomSlider = (
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-white/40 shrink-0">Zoom</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={MAX_ZOOM}
+                    step={0.05}
+                    value={editingZoom}
+                    aria-label="Zoom"
+                    onChange={(e) => setDraftZoom(Number(e.target.value))}
+                    onPointerUp={(e) => commitZoom(Number(e.target.value))}
+                    onKeyUp={(e) => commitZoom(Number(e.target.value))}
+                    className="flex-1 cursor-pointer"
+                  />
+                  <span className="text-xs text-white/60 tabular-nums w-10 text-right shrink-0">
+                    {editingZoom.toFixed(2)}&times;
+                  </span>
+                  {editingZoom > 1 && (
+                    <button
+                      onClick={() => commitZoom(1)}
+                      className="text-xs text-white/40 hover:text-white/70 transition-colors cursor-pointer px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 shrink-0"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              );
+
               if (cropOverlay.exact) {
                 return (
-                  <div className="mt-3 text-xs text-white/30 text-center py-2">
-                    Photo already matches the selected ratio — no crop needed
+                  <div className="mt-4 space-y-3">
+                    <div className="text-center py-1 space-x-2">
+                      <span className="text-xs text-white/30">
+                        Photo already matches the selected ratio — zoom in to crop it
+                      </span>
+                      {sizeLabel}
+                    </div>
+                    {zoomSlider}
                   </div>
                 );
               }
 
-              const { mode, cropWidthPct, cropHeightPct, cropLeftPct, cropTopPct } = cropOverlay;
+              const {
+                canDragX,
+                canDragY,
+                cropWidthPct,
+                cropHeightPct,
+                cropLeftPct,
+                cropTopPct,
+              } = cropOverlay;
+
+              const dragHint = canDragX && canDragY
+                ? 'Drag to set crop position'
+                : canDragX
+                  ? 'Drag left/right to set crop position'
+                  : 'Drag up/down to set crop position';
 
               return (
                 <div className="mt-4 space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-white/40">
-                      {mode === 'horizontal'
-                        ? 'Drag left/right to set crop position'
-                        : 'Drag up/down to set crop position'}
+                      {dragHint} &middot; {sizeLabel}
                     </span>
                     <button
                       onClick={() => setEditingIndex(null)}
@@ -349,7 +433,11 @@ export default function RatioCrop() {
                   <div
                     ref={posContainerRef}
                     className={`relative inline-block max-w-full overflow-hidden rounded-xl select-none ${
-                      mode === 'horizontal' ? 'cursor-ew-resize' : 'cursor-ns-resize'
+                      canDragX && canDragY
+                        ? 'cursor-move'
+                        : canDragX
+                          ? 'cursor-ew-resize'
+                          : 'cursor-ns-resize'
                     }`}
                     onPointerDown={onPosPointerDown}
                     onPointerMove={onPosPointerMove}
@@ -361,30 +449,23 @@ export default function RatioCrop() {
                       className="max-w-full h-auto block max-h-72"
                       draggable={false}
                     />
-                    {/* Dim areas outside the crop */}
-                    {mode === 'horizontal' ? (
-                      <>
-                        <div
-                          className="absolute top-0 bottom-0 left-0 bg-black/50 pointer-events-none transition-all duration-75"
-                          style={{ width: `${cropLeftPct}%` }}
-                        />
-                        <div
-                          className="absolute top-0 bottom-0 right-0 bg-black/50 pointer-events-none transition-all duration-75"
-                          style={{ width: `${100 - cropLeftPct - cropWidthPct}%` }}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <div
-                          className="absolute left-0 right-0 top-0 bg-black/50 pointer-events-none transition-all duration-75"
-                          style={{ height: `${cropTopPct}%` }}
-                        />
-                        <div
-                          className="absolute left-0 right-0 bottom-0 bg-black/50 pointer-events-none transition-all duration-75"
-                          style={{ height: `${100 - cropTopPct - cropHeightPct}%` }}
-                        />
-                      </>
-                    )}
+                    {/* Dim everything outside the crop — zero-size sides simply collapse */}
+                    <div
+                      className="absolute left-0 right-0 top-0 bg-black/50 pointer-events-none transition-all duration-75"
+                      style={{ height: `${cropTopPct}%` }}
+                    />
+                    <div
+                      className="absolute left-0 right-0 bottom-0 bg-black/50 pointer-events-none transition-all duration-75"
+                      style={{ height: `${100 - cropTopPct - cropHeightPct}%` }}
+                    />
+                    <div
+                      className="absolute left-0 bg-black/50 pointer-events-none transition-all duration-75"
+                      style={{ top: `${cropTopPct}%`, height: `${cropHeightPct}%`, width: `${cropLeftPct}%` }}
+                    />
+                    <div
+                      className="absolute right-0 bg-black/50 pointer-events-none transition-all duration-75"
+                      style={{ top: `${cropTopPct}%`, height: `${cropHeightPct}%`, width: `${100 - cropLeftPct - cropWidthPct}%` }}
+                    />
                     {/* Crop frame */}
                     <div
                       className="absolute border-2 border-white/50 rounded pointer-events-none transition-all duration-75"
@@ -396,13 +477,33 @@ export default function RatioCrop() {
                       }}
                     />
                   </div>
+                  {zoomSlider}
                 </div>
               );
             })()}
           </div>
 
           {/* Download */}
-          <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-5 border border-white/10">
+          <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-5 border border-white/10 space-y-3">
+            {lowResNumbers.length > 0 && (
+              <div className="flex items-start gap-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2.5">
+                <svg
+                  width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                  className="shrink-0 mt-0.5 text-amber-300"
+                >
+                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <p className="text-xs text-amber-200/85 leading-relaxed">
+                  {lowResNumbers.length === 1
+                    ? `Photo ${lowResNumbers[0]} exports under ${MIN_RECOMMENDED_WIDTH}px wide`
+                    : `Photos ${lowResNumbers.join(', ')} export under ${MIN_RECOMMENDED_WIDTH}px wide`}
+                  {' '}— Instagram will upscale, which softens detail. Zoom out or use a larger original for the sharpest result.
+                </p>
+              </div>
+            )}
             <button
               onClick={handleDownload}
               disabled={downloading}
@@ -430,6 +531,15 @@ export default function RatioCrop() {
                     />
                     <span className="absolute top-1.5 left-1.5 text-[10px] bg-black/60 rounded px-1.5 py-0.5 text-white/80">
                       {i + 1}
+                    </span>
+                    <span
+                      className={`absolute bottom-1.5 right-1.5 text-[10px] rounded px-1.5 py-0.5 tabular-nums ${
+                        previews[i].width < MIN_RECOMMENDED_WIDTH
+                          ? 'bg-amber-500/25 text-amber-100'
+                          : 'bg-black/60 text-white/60'
+                      }`}
+                    >
+                      {previews[i].width}&times;{previews[i].height}
                     </span>
                   </div>
                 ))}
