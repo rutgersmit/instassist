@@ -8,6 +8,15 @@ function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.85) {
 }
 
 export async function downloadSegments(segments, filename = 'carousel') {
+  if (segments.length === 0) return;
+
+  // A single image needs no archive — hand over the JPEG directly
+  if (segments.length === 1) {
+    const blob = await canvasToBlob(segments[0]);
+    saveAs(blob, `${filename}.jpg`);
+    return;
+  }
+
   const zip = new JSZip();
 
   for (let i = 0; i < segments.length; i++) {
